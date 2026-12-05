@@ -8,6 +8,7 @@ import {
 } from "@/lib/constants";
 import { isValidSolanaAddress } from "@/lib/solana";
 
+export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { runTreasuryAudit } from "@/lib/audit-service";
 import { COINGECKO_ATTRIBUTION } from "@/lib/constants";
 
+export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 

@@ -6,7 +6,6 @@ import {
   TransactionMessage,
 } from "@solana/web3.js";
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@solana/spl-token";
-import * as squads from "@sqds/multisig";
 import {
   KNOWN_STABLECOIN_MINTS,
   KNOWN_TOKEN_METADATA,
@@ -14,6 +13,17 @@ import {
 } from "./constants";
 import { EvidenceLedger } from "./evidence";
 import { SquadsVaultInfo } from "./types";
+
+type SquadsModule = typeof import("@sqds/multisig");
+const SQUADS_PROGRAM_ID_STR = "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf";
+
+let cachedSquadsPromise: Promise<SquadsModule | null> | null = null;
+async function loadSquadsSdk(): Promise<SquadsModule | null> {
+  if (!cachedSquadsPromise) {
+    cachedSquadsPromise = import("@sqds/multisig").catch(() => null);
+  }
+  return cachedSquadsPromise;
+}
 
 const MEMO_PROGRAM_ID = new PublicKey(
   "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"
@@ -130,42 +140,52 @@ export async function inspectSquadsOrWallet(
   const pubkey = new PublicKey(address.trim());
 
   const {
-    result: { info, multisigAccount },
+    result: { info, multisigAccount, vaultPdaAddress },
     rpcUrl: rpcEndpoint,
   } = await withSolanaRpcFailover(async (conn) => {
     const acctInfo = await conn.getAccountInfo(pubkey);
-    let msAccount: Awaited<
-      ReturnType<typeof squads.accounts.Multisig.fromAccountAddress>
-    > | null = null;
-    if (acctInfo && acctInfo.owner.toBase58() === squads.PROGRAM_ID.toBase58()) {
-      try {
-        msAccount = await squads.accounts.Multisig.fromAccountAddress(
-          conn,
-          pubkey
-        );
-      } catch {
-        msAccount = null;
+    let msAccount: {
+      threshold: number;
+      membersCount: number;
+      transactionIndex: string;
+    } | null = null;
+    let vaultAddr: string | null = null;
+
+    if (acctInfo && acctInfo.owner.toBase58() === SQUADS_PROGRAM_ID_STR) {
+      const squads = await loadSquadsSdk();
+      if (squads) {
+        try {
+          const decoded = await squads.accounts.Multisig.fromAccountAddress(
+            conn,
+            pubkey
+          );
+          const [vaultPda] = squads.getVaultPda({
+            multisigPda: pubkey,
+            index: 0,
+            programId: squads.PROGRAM_ID,
+          });
+          msAccount = {
+            threshold: Number(decoded.threshold),
+            membersCount: decoded.members.length,
+            transactionIndex: decoded.transactionIndex.toString(),
+          };
+          vaultAddr = vaultPda.toBase58();
+        } catch {
+          msAccount = null;
+        }
       }
     }
-    return { info: acctInfo, multisigAccount: msAccount };
+    return { info: acctInfo, multisigAccount: msAccount, vaultPdaAddress: vaultAddr };
   }, connection).catch(() => ({
-    result: { info: null, multisigAccount: null },
+    result: { info: null, multisigAccount: null, vaultPdaAddress: null },
     rpcUrl: getSolanaRpcUrl(),
   }));
 
   const isSquadsOwned =
-    info !== null && info.owner.toBase58() === squads.PROGRAM_ID.toBase58();
+    info !== null && info.owner.toBase58() === SQUADS_PROGRAM_ID_STR;
 
-  if (multisigAccount) {
-    const [vaultPda] = squads.getVaultPda({
-      multisigPda: pubkey,
-      index: 0,
-      programId: squads.PROGRAM_ID,
-    });
-
-    const threshold = Number(multisigAccount.threshold);
-    const membersCount = multisigAccount.members.length;
-    const transactionIndex = multisigAccount.transactionIndex.toString();
+  if (multisigAccount && vaultPdaAddress) {
+    const { threshold, membersCount, transactionIndex } = multisigAccount;
 
     const evId = ledger.record({
       source: "Solana Mainnet RPC",
@@ -173,7 +193,7 @@ export async function inspectSquadsOrWallet(
       label: "Squads v4 Multisig Metadata",
       value: {
         multisigPda: pubkey.toBase58(),
-        vaultPda: vaultPda.toBase58(),
+        vaultPda: vaultPdaAddress,
         threshold,
         membersCount,
         transactionIndex,
@@ -181,12 +201,12 @@ export async function inspectSquadsOrWallet(
     });
 
     return {
-      resolvedVaultAddress: vaultPda.toBase58(),
+      resolvedVaultAddress: vaultPdaAddress,
       squads: {
         isSquadsVaultOrMultisig: true,
         detectedType: "squads_v4_multisig",
         multisigPda: pubkey.toBase58(),
-        vaultPda: vaultPda.toBase58(),
+        vaultPda: vaultPdaAddress,
         vaultIndex: 0,
         threshold,
         membersCount,
@@ -489,7 +509,9 @@ export async function buildUnsignedSquadsAndTxPayload(params: {
       params.connection
     );
 
-    if (params.multisigPda) {
+    const squads = params.multisigPda ? await loadSquadsSdk() : null;
+
+    if (params.multisigPda && squads) {
       const multisigPubkey = new PublicKey(params.multisigPda);
       const innerMsg = new TransactionMessage({
         payerKey: vaultPubkey,

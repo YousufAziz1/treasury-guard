@@ -3,6 +3,7 @@ import { runTreasuryAudit } from "@/lib/audit-service";
 import { COINGECKO_ATTRIBUTION, TREASURY_PRESETS } from "@/lib/constants";
 import { isValidSolanaAddress } from "@/lib/solana";
 
+export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 

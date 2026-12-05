@@ -3,6 +3,7 @@ import { defaultCoinGeckoClient } from "@/lib/coingecko";
 import { COINGECKO_ATTRIBUTION } from "@/lib/constants";
 import { EvidenceLedger } from "@/lib/evidence";
 
+export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
