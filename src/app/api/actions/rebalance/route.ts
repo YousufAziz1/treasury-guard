@@ -8,6 +8,9 @@ import {
 } from "@/lib/constants";
 import { isValidSolanaAddress } from "@/lib/solana";
 
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
 const SOLANA_MAINNET_CAIP2 = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
 const ACTION_VERSION = "2.1.3";
 
@@ -25,61 +28,80 @@ function getActionHeaders(): Record<string, string> {
 }
 
 export async function OPTIONS() {
-  return new NextResponse(null, {
-    status: 204,
-    headers: getActionHeaders(),
-  });
+  try {
+    return new NextResponse(null, {
+      status: 204,
+      headers: getActionHeaders(),
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "OPTIONS error" },
+      { status: 500, headers: getActionHeaders() }
+    );
+  }
 }
 
 export async function GET(req: NextRequest) {
-  const sp = req.nextUrl.searchParams;
-  const treasury = sp.get("treasury") || TREASURY_PRESETS[0].address;
-  const inputMint = sp.get("inputMint") || WSOL_MINT;
-  const outputMint = sp.get("outputMint") || USDC_MINT;
-  const amount = sp.get("amount") || "1";
-  const slippageBps = sp.get("slippageBps") || "50";
-  const origin = req.nextUrl.origin || "http://localhost:3000";
+  try {
+    const sp = req.nextUrl.searchParams;
+    const treasury = sp.get("treasury") || TREASURY_PRESETS[2].address;
+    const inputMint = sp.get("inputMint") || WSOL_MINT;
+    const outputMint = sp.get("outputMint") || USDC_MINT;
+    const amount = sp.get("amount") || "1";
+    const slippageBps = sp.get("slippageBps") || "50";
+    const origin = req.nextUrl.origin || "http://localhost:3000";
 
-  const baseHref = `${origin}/api/actions/rebalance?treasury=${encodeURIComponent(
-    treasury
-  )}&inputMint=${encodeURIComponent(inputMint)}&outputMint=${encodeURIComponent(
-    outputMint
-  )}&slippageBps=${encodeURIComponent(slippageBps)}`;
+    const baseHref = `${origin}/api/actions/rebalance?treasury=${encodeURIComponent(
+      treasury
+    )}&inputMint=${encodeURIComponent(inputMint)}&outputMint=${encodeURIComponent(
+      outputMint
+    )}&slippageBps=${encodeURIComponent(slippageBps)}`;
 
-  const payload = {
-    type: "action",
-    icon: `${origin}/icon.svg`,
-    title: "TreasuryGuard Safe Rebalance (Squads v4 / Jupiter)",
-    description: `Zero-hallucination Solana DAO treasury rebalance verified against live DEX pool depth & Jupiter quotes. ${COINGECKO_ATTRIBUTION.text} (${COINGECKO_ATTRIBUTION.url}).`,
-    label: `Rebalance ${amount} Token -> USDC`,
-    links: {
-      actions: [
-        {
-          type: "transaction",
-          label: `Draft Safe Rebalance (${amount})`,
-          href: `${baseHref}&amount=${encodeURIComponent(amount)}`,
-        },
-        {
-          type: "transaction",
-          label: "Custom Amount Rebalance",
-          href: `${baseHref}&amount={amount}`,
-          parameters: [
-            {
-              name: "amount",
-              label: "Input token amount (UI units)",
-              required: true,
-              type: "number",
-            },
-          ],
-        },
-      ],
-    },
-  };
+    const payload = {
+      type: "action",
+      icon: `${origin}/icon.svg`,
+      title: "TreasuryGuard Safe Rebalance (Squads v4 / Jupiter)",
+      description: `Zero-hallucination Solana DAO treasury rebalance verified against live DEX pool depth & Jupiter quotes. ${COINGECKO_ATTRIBUTION.text} (${COINGECKO_ATTRIBUTION.url}).`,
+      label: `Rebalance ${amount} Token -> USDC`,
+      links: {
+        actions: [
+          {
+            type: "transaction",
+            label: `Draft Safe Rebalance (${amount})`,
+            href: `${baseHref}&amount=${encodeURIComponent(amount)}`,
+          },
+          {
+            type: "transaction",
+            label: "Custom Amount Rebalance",
+            href: `${baseHref}&amount={amount}`,
+            parameters: [
+              {
+                name: "amount",
+                label: "Input token amount (UI units)",
+                required: true,
+                type: "number",
+              },
+            ],
+          },
+        ],
+      },
+    };
 
-  return new NextResponse(JSON.stringify(payload), {
-    status: 200,
-    headers: getActionHeaders(),
-  });
+    return NextResponse.json(payload, {
+      status: 200,
+      headers: getActionHeaders(),
+    });
+  } catch (err) {
+    return NextResponse.json(
+      {
+        error:
+          err instanceof Error
+            ? err.message
+            : "Failed to generate Solana Action metadata",
+      },
+      { status: 500, headers: getActionHeaders() }
+    );
+  }
 }
 
 export async function POST(req: NextRequest) {

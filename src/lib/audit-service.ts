@@ -23,25 +23,6 @@ import {
   TreasuryAuditReport,
 } from "./types";
 
-async function runWithConcurrency<T, R>(
-  items: T[],
-  limit: number,
-  worker: (item: T) => Promise<R>
-): Promise<R[]> {
-  const results: R[] = new Array(items.length);
-  let cursor = 0;
-
-  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (cursor < items.length) {
-      const idx = cursor++;
-      results[idx] = await worker(items[idx]);
-    }
-  });
-
-  await Promise.all(runners);
-  return results;
-}
-
 /**
  * Performs a complete zero-hallucination TreasuryGuard audit for any Solana wallet or Squads v4 multisig.
  */
@@ -84,13 +65,27 @@ export async function runTreasuryAudit(
   );
   const rawHoldings = await fetchWalletHoldings(resolvedVaultAddress, ledger);
 
-  // 2. Fetch live USD prices for all held mints + CoinGecko Megafilter + RWA Benchmarks
-  const mints = rawHoldings.map((h) => h.mint);
-  const [pricesMap, megafilterMap, rwaBenchmarks] = await Promise.all([
+  // 2. Prioritize known/major tokens first (cap at top 40 mints for fast batch pricing)
+  const prioritizedHoldings = [...rawHoldings].sort((a, b) => {
+    const aKnown = a.isNativeSol || a.isStablecoin || Boolean(KNOWN_TOKEN_METADATA[a.mint]) ? 1 : 0;
+    const bKnown = b.isNativeSol || b.isStablecoin || Boolean(KNOWN_TOKEN_METADATA[b.mint]) ? 1 : 0;
+    if (aKnown !== bKnown) return bKnown - aKnown;
+    return b.amount - a.amount;
+  });
+  const mints = prioritizedHoldings.slice(0, 40).map((h) => h.mint);
+
+  const [pricesSettled, megafilterSettled, rwaSettled] = await Promise.allSettled([
     cgClient.getSolanaTokenPrices(mints, ledger),
     cgClient.getSolanaMegafilterMetrics(ledger),
     cgClient.getRwaBenchmarks(ledger),
   ]);
+
+  const pricesMap =
+    pricesSettled.status === "fulfilled" ? pricesSettled.value : {};
+  const megafilterMap =
+    megafilterSettled.status === "fulfilled" ? megafilterSettled.value : {};
+  const rwaBenchmarks =
+    rwaSettled.status === "fulfilled" ? rwaSettled.value : [];
 
   // Build preliminary priced holdings
   const holdings: TokenHolding[] = rawHoldings.map((raw) => {
@@ -157,64 +152,72 @@ export async function runTreasuryAudit(
     }
   }
 
-  // 3. Enrich top 8 significant holdings (non-stablecoins first, plus top priced)
-  // with CoinGecko /onchain pool depth, token info, and top_holders
+  // 3. Enrich ONLY top 5 non-stable tokens by USD value in parallel
+  // using Promise.allSettled so any single timeout/failure gracefully degrades
   const toEnrich = holdings
     .filter((h) => !h.isStablecoin && ((h.valueUsd ?? 0) > 1 || h.isNativeSol))
-    .slice(0, 8);
+    .slice(0, 5);
 
-  await runWithConcurrency(toEnrich, 3, async (holding) => {
-    const [poolRes, infoRes] = await Promise.all([
-      cgClient.getTokenTopPools(holding.mint, ledger),
-      cgClient.getTokenInfoAndTopHolders(holding.mint, ledger),
-    ]);
+  await Promise.allSettled(
+    toEnrich.map(async (holding) => {
+      const [poolSettled, infoSettled] = await Promise.allSettled([
+        cgClient.getTokenTopPools(holding.mint, ledger),
+        cgClient.getTokenInfoAndTopHolders(holding.mint, ledger),
+      ]);
 
-    holding.topPoolLiquidityUsd = poolRes.topPoolLiquidityUsd;
-    holding.topPoolName = poolRes.topPoolName;
-    holding.topPoolAddress = poolRes.topPoolAddress;
+      if (poolSettled.status === "fulfilled") {
+        const poolRes = poolSettled.value;
+        holding.topPoolLiquidityUsd = poolRes.topPoolLiquidityUsd;
+        holding.topPoolName = poolRes.topPoolName;
+        holding.topPoolAddress = poolRes.topPoolAddress;
 
-    if (poolRes.topPoolLiquidityUsd !== null) {
-      holding.safeChunkTradeUsd = Number(
-        (poolRes.topPoolLiquidityUsd * (thresholds.maxPoolImpactPct / 100)).toFixed(2)
-      );
-    }
-
-    if (infoRes.symbol && holding.symbol === holding.mint.slice(0, 6)) {
-      holding.symbol = infoRes.symbol.toUpperCase();
-    }
-    if (infoRes.name && holding.name.startsWith("SPL Token (")) {
-      holding.name = infoRes.name;
-    }
-
-    holding.gtScore = infoRes.gtScore;
-    holding.top10HolderPct = infoRes.top10HolderPct;
-
-    if (holding.marketCapUsd === null && infoRes.marketCapUsd !== null) {
-      holding.marketCapUsd = infoRes.marketCapUsd;
-    }
-    if (holding.fdvUsd === null && infoRes.fdvUsd !== null) {
-      holding.fdvUsd = infoRes.fdvUsd;
-    }
-    if (
-      holding.mcapToFdvRatio === null &&
-      holding.marketCapUsd !== null &&
-      holding.fdvUsd !== null &&
-      holding.fdvUsd > 0
-    ) {
-      holding.mcapToFdvRatio = Number(
-        (holding.marketCapUsd / holding.fdvUsd).toFixed(4)
-      );
-    }
-
-    if (infoRes.coingeckoCoinId && holding.mcapToFdvRatio === null) {
-      const mf = megafilterMap[infoRes.coingeckoCoinId.toLowerCase()];
-      if (mf?.mcapToFdvRatio !== null && mf?.mcapToFdvRatio !== undefined) {
-        holding.mcapToFdvRatio = mf.mcapToFdvRatio;
-        holding.marketCapUsd = holding.marketCapUsd ?? mf.marketCap;
-        holding.fdvUsd = holding.fdvUsd ?? mf.fullyDilutedValuation;
+        if (poolRes.topPoolLiquidityUsd !== null) {
+          holding.safeChunkTradeUsd = Number(
+            (poolRes.topPoolLiquidityUsd * (thresholds.maxPoolImpactPct / 100)).toFixed(2)
+          );
+        }
       }
-    }
-  });
+
+      if (infoSettled.status === "fulfilled") {
+        const infoRes = infoSettled.value;
+        if (infoRes.symbol && holding.symbol === holding.mint.slice(0, 6)) {
+          holding.symbol = infoRes.symbol.toUpperCase();
+        }
+        if (infoRes.name && holding.name.startsWith("SPL Token (")) {
+          holding.name = infoRes.name;
+        }
+
+        holding.gtScore = infoRes.gtScore;
+        holding.top10HolderPct = infoRes.top10HolderPct;
+
+        if (holding.marketCapUsd === null && infoRes.marketCapUsd !== null) {
+          holding.marketCapUsd = infoRes.marketCapUsd;
+        }
+        if (holding.fdvUsd === null && infoRes.fdvUsd !== null) {
+          holding.fdvUsd = infoRes.fdvUsd;
+        }
+        if (
+          holding.mcapToFdvRatio === null &&
+          holding.marketCapUsd !== null &&
+          holding.fdvUsd !== null &&
+          holding.fdvUsd > 0
+        ) {
+          holding.mcapToFdvRatio = Number(
+            (holding.marketCapUsd / holding.fdvUsd).toFixed(4)
+          );
+        }
+
+        if (infoRes.coingeckoCoinId && holding.mcapToFdvRatio === null) {
+          const mf = megafilterMap[infoRes.coingeckoCoinId.toLowerCase()];
+          if (mf?.mcapToFdvRatio !== null && mf?.mcapToFdvRatio !== undefined) {
+            holding.mcapToFdvRatio = mf.mcapToFdvRatio;
+            holding.marketCapUsd = holding.marketCapUsd ?? mf.marketCap;
+            holding.fdvUsd = holding.fdvUsd ?? mf.fullyDilutedValuation;
+          }
+        }
+      }
+    })
+  );
 
   // Attach any CoinGecko evidence IDs referencing each holding's mint prefix
   const allEntries = ledger.getAll();

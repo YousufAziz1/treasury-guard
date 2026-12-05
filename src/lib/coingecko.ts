@@ -105,7 +105,7 @@ export class CoinGeckoClient {
     }
 
     const flight = (async () => {
-      const maxRetries = 3;
+      const maxRetries = 2;
       let lastError: Error | null = null;
 
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -116,15 +116,16 @@ export class CoinGeckoClient {
               Accept: "application/json",
               ...(options.headers ?? {}),
             },
+            signal: AbortSignal.timeout(4_000),
           });
 
           if (response.status === 429 && attempt < maxRetries) {
             const retryAfterHeader = response.headers.get("retry-after");
             const retryAfterSec = retryAfterHeader ? Number(retryAfterHeader) : NaN;
             const rawBackoffMs = Number.isFinite(retryAfterSec)
-              ? Math.max(250, retryAfterSec * 1000)
-              : 750 * Math.pow(2, attempt) + Math.floor(Math.random() * 200);
-            const backoffMs = Math.min(4_000, rawBackoffMs);
+              ? Math.max(200, retryAfterSec * 1000)
+              : 500 * Math.pow(2, attempt) + Math.floor(Math.random() * 150);
+            const backoffMs = Math.min(2_000, rawBackoffMs);
             await new Promise((r) => setTimeout(r, backoffMs));
             continue;
           }
@@ -148,6 +149,12 @@ export class CoinGeckoClient {
           return { data, fetchedAt };
         } catch (err) {
           lastError = err instanceof Error ? err : new Error(String(err));
+          if (
+            lastError.name === "TimeoutError" ||
+            lastError.name === "AbortError"
+          ) {
+            throw lastError;
+          }
           const status = (err as { status?: number })?.status;
           if (status && status !== 429) {
             throw lastError;
@@ -183,15 +190,11 @@ export class CoinGeckoClient {
     mints: string[],
     ledger: EvidenceLedger
   ): Promise<Record<string, SimpleTokenPriceData>> {
-    const uniqueMints = Array.from(new Set(mints.filter(Boolean)));
+    const uniqueMints = Array.from(new Set(mints.filter(Boolean))).slice(0, 40);
     const result: Record<string, SimpleTokenPriceData> = {};
     if (uniqueMints.length === 0) return result;
 
-    // Batch in chunks of 40 to stay within URL limits
-    const chunks: string[][] = [];
-    for (let i = 0; i < uniqueMints.length; i += 40) {
-      chunks.push(uniqueMints.slice(i, i + 40));
-    }
+    const chunks: string[][] = [uniqueMints];
 
     const missingForOnchain: string[] = [];
 
@@ -250,12 +253,9 @@ export class CoinGeckoClient {
       }
     }
 
-    // Long-tail fallback: GET /onchain/simple/networks/solana/token_price/{addresses}
+    // Long-tail fallback: GET /onchain/simple/networks/solana/token_price/{addresses} (capped to top 25)
     if (missingForOnchain.length > 0) {
-      const onchainChunks: string[][] = [];
-      for (let i = 0; i < missingForOnchain.length; i += 25) {
-        onchainChunks.push(missingForOnchain.slice(i, i + 25));
-      }
+      const onchainChunks: string[][] = [missingForOnchain.slice(0, 25)];
 
       for (const chunk of onchainChunks) {
         const joined = chunk.join(",");

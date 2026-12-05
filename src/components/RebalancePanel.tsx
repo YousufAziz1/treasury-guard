@@ -68,11 +68,25 @@ export function RebalancePanel({
           maxPriceSpreadPct: Number(maxSpreadPct),
         }),
       });
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json.error || "Failed to draft rebalance");
+      const rawText = await res.text();
+      let json: Record<string, unknown> = {};
+      try {
+        json = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+      } catch {
+        throw new Error(
+          `Rebalance server returned non-JSON response (HTTP ${res.status}): ${rawText
+            .replace(/<[^>]+>/g, " ")
+            .trim()
+            .slice(0, 140) || "Empty body"}`
+        );
       }
-      setDraft(json as RebalanceDraftResult);
+      if (!res.ok) {
+        throw new Error(
+          (typeof json.error === "string" && json.error) ||
+            `Failed to draft rebalance (HTTP ${res.status})`
+        );
+      }
+      setDraft(json as unknown as RebalanceDraftResult);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to draft rebalance");
     } finally {

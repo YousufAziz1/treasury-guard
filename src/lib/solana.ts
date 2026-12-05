@@ -18,7 +18,9 @@ import { SquadsVaultInfo } from "./types";
 const MEMO_PROGRAM_ID = new PublicKey(
   "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"
 );
+const PUBLICNODE_RPC_URL = "https://solana-rpc.publicnode.com";
 const DEFAULT_RPC_URL = "https://api.mainnet-beta.solana.com";
+const RPC_TIMEOUT_MS = 5_000;
 const JUPITER_LITE_QUOTE_URL = "https://lite-api.jup.ag/swap/v1/quote";
 const JUPITER_LITE_SWAP_INSTRUCTIONS_URL =
   "https://lite-api.jup.ag/swap/v1/swap-instructions";
@@ -48,14 +50,63 @@ export interface JupiterQuoteResponse {
   routePlan?: unknown[];
 }
 
+export function getSolanaRpcUrls(): string[] {
+  const candidates = [
+    process.env.SOLANA_RPC_URL?.trim(),
+    PUBLICNODE_RPC_URL,
+    DEFAULT_RPC_URL,
+  ].filter((u): u is string => Boolean(u && u.length > 0));
+  return Array.from(new Set(candidates));
+}
+
 export function getSolanaRpcUrl(): string {
-  return process.env.SOLANA_RPC_URL?.trim() || DEFAULT_RPC_URL;
+  return getSolanaRpcUrls()[0] ?? DEFAULT_RPC_URL;
+}
+
+export function createSolanaConnection(
+  rpcUrl = getSolanaRpcUrl(),
+  timeoutMs = RPC_TIMEOUT_MS
+): Connection {
+  return new Connection(rpcUrl, {
+    commitment: "confirmed",
+    disableRetryOnRateLimit: true,
+    fetch: (input, init) =>
+      fetch(input, {
+        ...(init ?? {}),
+        signal: AbortSignal.timeout(timeoutMs),
+      }),
+  });
 }
 
 export function getSolanaConnection(): Connection {
-  return new Connection(getSolanaRpcUrl(), {
-    commitment: "confirmed",
-  });
+  return createSolanaConnection();
+}
+
+async function withSolanaRpcFailover<T>(
+  operation: (connection: Connection, rpcUrl: string) => Promise<T>,
+  explicitConnection?: Connection
+): Promise<{ result: T; rpcUrl: string }> {
+  if (explicitConnection) {
+    const result = await operation(explicitConnection, getSolanaRpcUrl());
+    return { result, rpcUrl: getSolanaRpcUrl() };
+  }
+
+  const urls = getSolanaRpcUrls();
+  let lastError: unknown = null;
+
+  for (const rpcUrl of urls) {
+    try {
+      const conn = createSolanaConnection(rpcUrl, RPC_TIMEOUT_MS);
+      const result = await operation(conn, rpcUrl);
+      return { result, rpcUrl };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("All Solana Mainnet RPC endpoints failed");
 }
 
 export function isValidSolanaAddress(address: string): boolean {
@@ -74,69 +125,75 @@ export function isValidSolanaAddress(address: string): boolean {
 export async function inspectSquadsOrWallet(
   address: string,
   ledger: EvidenceLedger,
-  connection = getSolanaConnection()
+  connection?: Connection
 ): Promise<{ resolvedVaultAddress: string; squads: SquadsVaultInfo }> {
   const pubkey = new PublicKey(address.trim());
-  const rpcEndpoint = getSolanaRpcUrl();
 
-  let ownerStr = "11111111111111111111111111111111";
-  let isSquadsOwned = false;
-  try {
-    const info = await connection.getAccountInfo(pubkey);
-    if (info) {
-      ownerStr = info.owner.toBase58();
-      isSquadsOwned = ownerStr === squads.PROGRAM_ID.toBase58();
+  const {
+    result: { info, multisigAccount },
+    rpcUrl: rpcEndpoint,
+  } = await withSolanaRpcFailover(async (conn) => {
+    const acctInfo = await conn.getAccountInfo(pubkey);
+    let msAccount: Awaited<
+      ReturnType<typeof squads.accounts.Multisig.fromAccountAddress>
+    > | null = null;
+    if (acctInfo && acctInfo.owner.toBase58() === squads.PROGRAM_ID.toBase58()) {
+      try {
+        msAccount = await squads.accounts.Multisig.fromAccountAddress(
+          conn,
+          pubkey
+        );
+      } catch {
+        msAccount = null;
+      }
     }
-  } catch {
-    // Ignore transient accountInfo lookup errors; balance check follows
-  }
+    return { info: acctInfo, multisigAccount: msAccount };
+  }, connection).catch(() => ({
+    result: { info: null, multisigAccount: null },
+    rpcUrl: getSolanaRpcUrl(),
+  }));
 
-  if (isSquadsOwned) {
-    try {
-      const multisigAccount = await squads.accounts.Multisig.fromAccountAddress(
-        connection,
-        pubkey
-      );
-      const [vaultPda] = squads.getVaultPda({
-        multisigPda: pubkey,
-        index: 0,
-        programId: squads.PROGRAM_ID,
-      });
+  const isSquadsOwned =
+    info !== null && info.owner.toBase58() === squads.PROGRAM_ID.toBase58();
 
-      const threshold = Number(multisigAccount.threshold);
-      const membersCount = multisigAccount.members.length;
-      const transactionIndex = multisigAccount.transactionIndex.toString();
+  if (multisigAccount) {
+    const [vaultPda] = squads.getVaultPda({
+      multisigPda: pubkey,
+      index: 0,
+      programId: squads.PROGRAM_ID,
+    });
 
-      const evId = ledger.record({
-        source: "Solana Mainnet RPC",
-        endpoint: `${rpcEndpoint} (Squads v4 Multisig.fromAccountAddress)`,
-        label: "Squads v4 Multisig Metadata",
-        value: {
-          multisigPda: pubkey.toBase58(),
-          vaultPda: vaultPda.toBase58(),
-          threshold,
-          membersCount,
-          transactionIndex,
-        },
-      });
+    const threshold = Number(multisigAccount.threshold);
+    const membersCount = multisigAccount.members.length;
+    const transactionIndex = multisigAccount.transactionIndex.toString();
 
-      return {
-        resolvedVaultAddress: vaultPda.toBase58(),
-        squads: {
-          isSquadsVaultOrMultisig: true,
-          detectedType: "squads_v4_multisig",
-          multisigPda: pubkey.toBase58(),
-          vaultPda: vaultPda.toBase58(),
-          vaultIndex: 0,
-          threshold,
-          membersCount,
-          transactionIndex,
-          evidenceIds: [evId],
-        },
-      };
-    } catch {
-      // Account is Squads-owned (e.g. a vault PDA directly) rather than a Multisig header
-    }
+    const evId = ledger.record({
+      source: "Solana Mainnet RPC",
+      endpoint: `${rpcEndpoint} (Squads v4 Multisig.fromAccountAddress)`,
+      label: "Squads v4 Multisig Metadata",
+      value: {
+        multisigPda: pubkey.toBase58(),
+        vaultPda: vaultPda.toBase58(),
+        threshold,
+        membersCount,
+        transactionIndex,
+      },
+    });
+
+    return {
+      resolvedVaultAddress: vaultPda.toBase58(),
+      squads: {
+        isSquadsVaultOrMultisig: true,
+        detectedType: "squads_v4_multisig",
+        multisigPda: pubkey.toBase58(),
+        vaultPda: vaultPda.toBase58(),
+        vaultIndex: 0,
+        threshold,
+        membersCount,
+        transactionIndex,
+        evidenceIds: [evId],
+      },
+    };
   }
 
   const evId = ledger.record({
@@ -159,27 +216,34 @@ export async function inspectSquadsOrWallet(
 }
 
 /**
- * Fetches live native SOL, SPL Token, and Token-2022 balances from Solana Mainnet RPC.
+ * Fetches live native SOL, SPL Token, and Token-2022 balances from Solana Mainnet RPC
+ * with automatic multi-RPC failover.
  */
 export async function fetchWalletHoldings(
   vaultAddress: string,
   ledger: EvidenceLedger,
-  connection = getSolanaConnection()
+  connection?: Connection
 ): Promise<RawWalletHolding[]> {
   const pubkey = new PublicKey(vaultAddress.trim());
-  const rpcEndpoint = getSolanaRpcUrl();
 
-  const [lamports, splAccounts, token2022Accounts] = await Promise.all([
-    connection.getBalance(pubkey),
-    connection.getParsedTokenAccountsByOwner(pubkey, {
-      programId: TOKEN_PROGRAM_ID,
-    }),
+  const {
+    result: [lamports, splAccounts, token2022Accounts],
+    rpcUrl: rpcEndpoint,
+  } = await withSolanaRpcFailover(
+    async (conn) =>
+      Promise.all([
+        conn.getBalance(pubkey),
+        conn.getParsedTokenAccountsByOwner(pubkey, {
+          programId: TOKEN_PROGRAM_ID,
+        }),
+        conn
+          .getParsedTokenAccountsByOwner(pubkey, {
+            programId: TOKEN_2022_PROGRAM_ID,
+          })
+          .catch(() => ({ value: [] })),
+      ]),
     connection
-      .getParsedTokenAccountsByOwner(pubkey, {
-        programId: TOKEN_2022_PROGRAM_ID,
-      })
-      .catch(() => ({ value: [] })),
-  ]);
+  );
 
   const holdingsMap = new Map<string, RawWalletHolding>();
 
@@ -297,6 +361,7 @@ export async function fetchJupiterQuote(
   const res = await fetchFn(url, {
     method: "GET",
     headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(5_000),
   });
 
   if (!res.ok) {
@@ -339,7 +404,6 @@ export async function buildUnsignedSquadsAndTxPayload(params: {
   unsignedTxBase64: string | null;
   jupiterSwapApiEndpoint: string;
 }> {
-  const connection = params.connection ?? getSolanaConnection();
   const fetchFn = params.fetchFn ?? fetch;
   const vaultPubkey = new PublicKey(params.vaultAddress);
   const feePayerPubkey = params.signerOverride
@@ -364,6 +428,7 @@ export async function buildUnsignedSquadsAndTxPayload(params: {
         userPublicKey: feePayerPubkey.toBase58(),
         wrapAndUnwrapSol: true,
       }),
+      signal: AbortSignal.timeout(5_000),
     });
 
     if (swapRes.ok) {
@@ -417,7 +482,12 @@ export async function buildUnsignedSquadsAndTxPayload(params: {
   let unsignedTxBase64: string | null = null;
 
   try {
-    const { blockhash } = await connection.getLatestBlockhash("confirmed");
+    const {
+      result: { blockhash },
+    } = await withSolanaRpcFailover(
+      (conn) => conn.getLatestBlockhash("confirmed"),
+      params.connection
+    );
 
     if (params.multisigPda) {
       const multisigPubkey = new PublicKey(params.multisigPda);

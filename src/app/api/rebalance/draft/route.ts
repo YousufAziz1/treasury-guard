@@ -3,6 +3,9 @@ import { z } from "zod";
 import { draftSafeRebalance } from "@/lib/audit-service";
 import { COINGECKO_ATTRIBUTION } from "@/lib/constants";
 
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
 const draftSchema = z.object({
   treasuryAddress: z.string().min(32).max(64),
   inputMint: z.string().min(32).max(64),

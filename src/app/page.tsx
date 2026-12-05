@@ -45,9 +45,13 @@ function formatPrice(val: number | null | undefined): string {
   return `$${val.toPrecision(4)}`;
 }
 
+const DEFAULT_TREASURY_ADDRESS =
+  TREASURY_PRESETS.find((p) => p.id === "squads-v4-multisig")?.address ??
+  TREASURY_PRESETS[0].address;
+
 export default function HomePage() {
   const [addressInput, setAddressInput] = useState<string>(
-    TREASURY_PRESETS[0].address
+    DEFAULT_TREASURY_ADDRESS
   );
   const [monthlyBurnUsd, setMonthlyBurnUsd] = useState<string>("50000");
   const [report, setReport] = useState<TreasuryAuditReport | null>(null);
@@ -81,11 +85,25 @@ export default function HomePage() {
           monthlyBurnUsd: burnValue || "50000",
         });
         const res = await fetch(`/api/audit?${params.toString()}`);
-        const json = await res.json();
-        if (!res.ok) {
-          throw new Error(json.error || "Audit failed");
+        const rawText = await res.text();
+        let json: Record<string, unknown> = {};
+        try {
+          json = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+        } catch {
+          throw new Error(
+            `Audit server returned non-JSON response (HTTP ${res.status}): ${rawText
+              .replace(/<[^>]+>/g, " ")
+              .trim()
+              .slice(0, 140) || "Empty body"}`
+          );
         }
-        setReport(json as TreasuryAuditReport);
+        if (!res.ok) {
+          throw new Error(
+            (typeof json.error === "string" && json.error) ||
+              `Audit failed (HTTP ${res.status})`
+          );
+        }
+        setReport(json as unknown as TreasuryAuditReport);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to audit treasury");
       } finally {
@@ -95,9 +113,9 @@ export default function HomePage() {
     [monthlyBurnUsd]
   );
 
-  // Auto-load the first public preset on mount so judges see live data immediately
+  // Auto-load the verified Squads v4 Multisig preset on mount for instant <2s inspection
   useEffect(() => {
-    void runAudit(TREASURY_PRESETS[0].address, "50000");
+    void runAudit(DEFAULT_TREASURY_ADDRESS, "50000");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

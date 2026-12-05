@@ -3,6 +3,9 @@ import { defaultCoinGeckoClient } from "@/lib/coingecko";
 import { COINGECKO_ATTRIBUTION } from "@/lib/constants";
 import { EvidenceLedger } from "@/lib/evidence";
 
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
 export async function GET() {
   try {
     const ledger = new EvidenceLedger();

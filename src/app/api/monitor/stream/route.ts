@@ -1,13 +1,15 @@
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { runTreasuryAudit } from "@/lib/audit-service";
 import { COINGECKO_ATTRIBUTION, TREASURY_PRESETS } from "@/lib/constants";
 import { isValidSolanaAddress } from "@/lib/solana";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
-  const sp = req.nextUrl.searchParams;
-  const address = (sp.get("address") || TREASURY_PRESETS[0].address).trim();
+  try {
+    const sp = req.nextUrl.searchParams;
+    const address = (sp.get("address") || TREASURY_PRESETS[2].address).trim();
   const monthlyBurnUsd = Number(sp.get("monthlyBurnUsd") || "50000");
   const intervalMs = Math.max(
     10_000,
@@ -114,4 +116,13 @@ export async function GET(req: NextRequest) {
       Connection: "keep-alive",
     },
   });
+  } catch (err) {
+    return NextResponse.json(
+      {
+        error: err instanceof Error ? err.message : "Monitor stream error",
+        attribution: COINGECKO_ATTRIBUTION,
+      },
+      { status: 500 }
+    );
+  }
 }

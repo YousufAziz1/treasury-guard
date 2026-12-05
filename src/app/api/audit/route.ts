@@ -3,6 +3,9 @@ import { z } from "zod";
 import { runTreasuryAudit } from "@/lib/audit-service";
 import { COINGECKO_ATTRIBUTION } from "@/lib/constants";
 
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
 const auditQuerySchema = z.object({
   address: z.string().min(32).max(64),
   monthlyBurnUsd: z.coerce.number().positive().optional(),
