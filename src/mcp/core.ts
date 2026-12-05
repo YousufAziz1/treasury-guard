@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { draftSafeRebalance, runTreasuryAudit } from "@/lib/audit-service";
+import { runTreasuryAudit } from "@/lib/audit-service";
+import { draftSafeRebalance } from "@/lib/rebalance-service";
 import { defaultCoinGeckoClient } from "@/lib/coingecko";
 import { COINGECKO_ATTRIBUTION, USDC_MINT, WSOL_MINT } from "@/lib/constants";
 import { EvidenceLedger } from "@/lib/evidence";

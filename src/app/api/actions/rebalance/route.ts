@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { draftSafeRebalance } from "@/lib/audit-service";
+import { draftSafeRebalance } from "@/lib/rebalance-service";
 import {
   COINGECKO_ATTRIBUTION,
   TREASURY_PRESETS,
   USDC_MINT,
   WSOL_MINT,
 } from "@/lib/constants";
-import { isValidSolanaAddress } from "@/lib/solana";
+import { isValidSolanaAddress } from "@/lib/solana-rpc";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

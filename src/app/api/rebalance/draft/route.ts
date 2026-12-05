@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { draftSafeRebalance } from "@/lib/audit-service";
+import { draftSafeRebalance } from "@/lib/rebalance-service";
 import { COINGECKO_ATTRIBUTION } from "@/lib/constants";
 
 export const runtime = "nodejs";

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { runTreasuryAudit } from "@/lib/audit-service";
 import { COINGECKO_ATTRIBUTION, TREASURY_PRESETS } from "@/lib/constants";
-import { isValidSolanaAddress } from "@/lib/solana";
+import { isValidSolanaAddress } from "@/lib/solana-rpc";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
