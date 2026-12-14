@@ -131,7 +131,10 @@ export async function draftSafeRebalance(
   let allowed = true;
   let blockedReason: string | undefined;
 
-  if (
+  if (inputHolding && req.amountUi > inputHolding.amount) {
+    allowed = false;
+    blockedReason = `Blocked: Treasury holds ${inputHolding.amount} ${inputSymbol}, less than the requested ${req.amountUi} ${inputSymbol}. Reduce the amount.`;
+  } else if (
     cgVsJupiterSpreadPct !== null &&
     cgVsJupiterSpreadPct > maxAllowedSpreadPct
   ) {
