@@ -10,10 +10,28 @@ export * from "./solana-rpc";
 type Web3Module = typeof import("@solana/web3.js");
 type SquadsModule = typeof import("@sqds/multisig");
 
+let web3LoadError: string | null = null;
 let cachedWeb3Promise: Promise<Web3Module | null> | null = null;
 async function loadWeb3(): Promise<Web3Module | null> {
   if (!cachedWeb3Promise) {
-    cachedWeb3Promise = import("@solana/web3.js").catch(() => null);
+    cachedWeb3Promise = (async () => {
+      try {
+        return await import("@solana/web3.js");
+      } catch (err) {
+        web3LoadError = err instanceof Error ? err.message : String(err);
+        try {
+          // CJS fallback for serverless runtimes where ESM dynamic import fails
+          const { createRequire } = await import("node:module");
+          const req = createRequire(import.meta.url);
+          return req("@solana/web3.js") as Web3Module;
+        } catch (err2) {
+          web3LoadError += ` | require: ${
+            err2 instanceof Error ? err2.message : String(err2)
+          }`;
+          return null;
+        }
+      }
+    })();
   }
   return cachedWeb3Promise;
 }
@@ -21,7 +39,19 @@ async function loadWeb3(): Promise<Web3Module | null> {
 let cachedSquadsPromise: Promise<SquadsModule | null> | null = null;
 async function loadSquadsSdk(): Promise<SquadsModule | null> {
   if (!cachedSquadsPromise) {
-    cachedSquadsPromise = import("@sqds/multisig").catch(() => null);
+    cachedSquadsPromise = (async () => {
+      try {
+        return await import("@sqds/multisig");
+      } catch {
+        try {
+          const { createRequire } = await import("node:module");
+          const req = createRequire(import.meta.url);
+          return req("@sqds/multisig") as SquadsModule;
+        } catch {
+          return null;
+        }
+      }
+    })();
   }
   return cachedSquadsPromise;
 }
@@ -54,8 +84,9 @@ export async function buildUnsignedSquadsAndTxPayload(params: {
     return {
       serializedInstructionBase64: null,
       unsignedTxBase64: null,
-      payloadNote:
-        "Solana transaction builder unavailable in this runtime; no payload was fabricated. Use the Blink URL or Jupiter swap-instructions endpoint.",
+      payloadNote: `Solana transaction builder unavailable in this runtime${
+        web3LoadError ? ` (${web3LoadError.slice(0, 160)})` : ""
+      }; no payload was fabricated. Use the Blink URL or Jupiter swap-instructions endpoint.`,
       jupiterSwapApiEndpoint: JUPITER_LITE_SWAP_INSTRUCTIONS_URL,
     };
   }
