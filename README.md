@@ -4,7 +4,7 @@
 
 > Built from scratch from Dec 2026 for the Superteam x CoinGecko Long Tail: AI Agents Hackathon
 
-TreasuryGuard continuously monitors any public Solana wallet or **Squads v4** multisig vault on-chain, evaluates 4 institutional treasury safety policies against live **CoinGecko API** market, DEX liquidity, holder security, Megafilter FDV, and RWA benchmark data, records every metric in an immutable **Evidence Provenance Ledger** (`[E1]`, `[E2]`, ...), and drafts slippage- & spread-checked unsigned rebalance proposals (**Squads v4** + **Jupiter** + **Solana Blinks**) without ever holding private keys.
+TreasuryGuard continuously monitors any public Solana wallet or **Squads v4** multisig vault on-chain, evaluates 4 institutional treasury safety policies against live **CoinGecko API** market, DEX liquidity, holder security, Megafilter FDV, and RWA benchmark data, records every metric in a source-traceable **Evidence Provenance Ledger** (`[E1]`, `[E2]`, ...), and drafts slippage- & spread-checked unsigned rebalance proposals (**Squads v4** + **Jupiter** + **Solana Blinks**) without ever holding private keys.
 
 ---
 
@@ -120,11 +120,16 @@ npm run build  # Runs TypeScript & Next.js 15 production build
 
 ## Screenshots
 
-> Placeholders prepared in `docs/screenshots/` for final captures once `COINGECKO_PRO_API_KEY` is configured:
+Live captures from the deployed app (CoinGecko Pro data, verified Mainnet Squads v4 multisig preset):
 
-1. `docs/screenshots/01-dashboard-overview.png` — TreasuryGuard Dashboard, KPI Strip, & 4 Policy Health Cards
-2. `docs/screenshots/02-rebalance-blink-squads.png` — Safe Rebalance Action Panel with Jupiter/CoinGecko Spread Check & Solana Blink
-3. `docs/screenshots/03-evidence-provenance-ledger.png` — Immutable Evidence Provenance Ledger & Autonomous SSE Monitor
+### Dashboard, KPI strip & 4 policy health cards
+![TreasuryGuard dashboard](docs/screenshots/01-dashboard-overview.svg)
+
+### Safe rebalance: Jupiter/CoinGecko spread check, Blink & unsigned Squads v4 transaction
+![Safe rebalance panel](docs/screenshots/02-rebalance-blink-squads.svg)
+
+### Evidence Provenance Ledger & SSE monitor
+![Evidence Provenance Ledger](docs/screenshots/03-evidence-provenance-ledger.svg)
 
 ---
 
