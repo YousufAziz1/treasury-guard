@@ -43,6 +43,7 @@ export function EvidenceLedgerPanel({
             <option value="CoinGecko API">CoinGecko API</option>
             <option value="Solana Mainnet RPC">Solana Mainnet RPC</option>
             <option value="Jupiter API">Jupiter API</option>
+            <option value="Policy Engine">Policy Engine</option>
           </select>
 
           <button
@@ -78,6 +79,14 @@ export function EvidenceLedgerPanel({
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/5">
+                {filtered.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
+                      No {filterSource} evidence entries in this audit yet.
+                      Jupiter entries appear after drafting a rebalance.
+                    </td>
+                  </tr>
+                )}
                 {filtered.map((entry) => {
                   const isHighlighted = highlightedId === entry.id;
                   return (

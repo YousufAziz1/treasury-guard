@@ -227,7 +227,7 @@ export async function runTreasuryAudit(
     for (const ev of allEntries) {
       if (
         ev.source === "CoinGecko API" &&
-        (ev.label.includes(prefix) || ev.endpoint.includes(h.mint)) &&
+        (ev.label.includes(prefix) || ev.endpoint.includes(`/${h.mint}`)) &&
         !h.evidenceIds.includes(ev.id)
       ) {
         h.evidenceIds.push(ev.id);

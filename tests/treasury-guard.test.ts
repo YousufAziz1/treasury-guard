@@ -171,6 +171,42 @@ describe("Autonomous Policy Engine Math", () => {
     expect(byId.liquidity_exit_risk.status).toBe("CRITICAL");
     expect(byId.high_fdv_dilution_risk.status).toBe("CRITICAL");
   });
+
+  it("exposure-weights liquidity severity: illiquid dust in a stable treasury is WARN, not CRITICAL", () => {
+    const ledger = new EvidenceLedger();
+    const usdc = makeHolding({
+      mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      symbol: "USDC",
+      isNativeSol: false,
+      isStablecoin: true,
+      valueUsd: 1_480_000_000,
+      shareOfTreasuryPct: 99.99,
+      topPoolLiquidityUsd: null,
+      safeChunkTradeUsd: null,
+      mcapToFdvRatio: null,
+    });
+    const dust = makeHolding({
+      mint: "BHztu7DustMint11111111111111111111111111111",
+      symbol: "DUST",
+      isNativeSol: false,
+      valueUsd: 91_000,
+      shareOfTreasuryPct: 0.006,
+      topPoolLiquidityUsd: 1.24,
+      safeChunkTradeUsd: 0.12,
+      mcapToFdvRatio: null,
+    });
+    const result = evaluateTreasuryPolicies({
+      holdings: [usdc, dust],
+      totalValueUsd: 1_480_091_000,
+      totalStablecoinUsd: 1_480_000_000,
+      thresholds: { monthlyBurnUsd: 50000 },
+      ledger,
+    });
+    const byId = Object.fromEntries(result.policies.map((p) => [p.id, p]));
+    expect(byId.liquidity_exit_risk.status).toBe("WARN");
+    expect(byId.liquidity_exit_risk.recommendedAction).toContain("<$1");
+    expect(result.overallHealth).not.toBe("CRITICAL");
+  });
 });
 
 describe("CoinGecko Client Formatting, Caching, Deduplication, and 429 Backoff", () => {

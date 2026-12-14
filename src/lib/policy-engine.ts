@@ -68,10 +68,11 @@ export function evaluateTreasuryPolicies(params: {
 
   const stableEvidenceIds = holdings
     .filter((h) => h.isStablecoin)
-    .flatMap((h) => h.evidenceIds);
+    .map((h) => h.evidenceIds[0])
+    .filter(Boolean);
 
   const runwayEvId = ledger.record({
-    source: "CoinGecko API",
+    source: "Policy Engine",
     endpoint: "policy_engine/stablecoin_runway",
     label: "Computed Stablecoin Runway (Months)",
     value: runwayMonths ?? "N/A",
@@ -88,7 +89,11 @@ export function evaluateTreasuryPolicies(params: {
   } else if (runwayMonths < thresholds.minRunwayMonths * 0.5) {
     runwayStatus = "CRITICAL";
     runwaySummary = `Stablecoin runway is ${runwayMonths} months, severely below the ${thresholds.minRunwayMonths}-month minimum.`;
-    runwayAction = `Rebalance non-stable assets into USDC or tokenized T-bills to restore at least ${thresholds.minRunwayMonths} months of operational runway.`;
+    runwayAction =
+      totalValueUsd - totalStablecoinUsd >=
+      thresholds.minRunwayMonths * thresholds.monthlyBurnUsd - totalStablecoinUsd
+        ? `Rebalance non-stable assets into USDC or tokenized T-bills to restore at least ${thresholds.minRunwayMonths} months of operational runway.`
+        : `Non-stable holdings ($${Math.max(0, totalValueUsd - totalStablecoinUsd).toLocaleString("en-US", { maximumFractionDigits: 2 })}) cannot cover the $${(thresholds.minRunwayMonths * thresholds.monthlyBurnUsd - totalStablecoinUsd).toLocaleString("en-US", { maximumFractionDigits: 2 })} shortfall to ${thresholds.minRunwayMonths} months — additional stablecoin funding is required.`;
   } else if (runwayMonths < thresholds.minRunwayMonths) {
     runwayStatus = "WARN";
     runwaySummary = `Stablecoin runway is ${runwayMonths} months, below the ${thresholds.minRunwayMonths}-month target.`;
@@ -150,7 +155,7 @@ export function evaluateTreasuryPolicies(params: {
       concAction = `Trim ${topConcentrated.symbol} exposure via TWAP or safe-chunk swap into USDC / T-bill RWAs.`;
     } else {
       concStatus = "PASS";
-      concSummary = `Largest non-stable asset (${topConcentrated.symbol}) is ${share.toFixed(1)}%, within the ${thresholds.maxConcentrationPct}% cap.`;
+      concSummary = `Largest non-stable asset (${topConcentrated.symbol}) is ${share < 0.1 ? share.toFixed(3) : share.toFixed(1)}%, within the ${thresholds.maxConcentrationPct}% cap.`;
     }
   }
 
@@ -161,7 +166,7 @@ export function evaluateTreasuryPolicies(params: {
     summary: concSummary,
     thresholdLabel: `<= ${thresholds.maxConcentrationPct}%`,
     actualLabel: topConcentrated
-      ? `${topConcentrated.symbol}: ${(topConcentrated.shareOfTreasuryPct ?? 0).toFixed(1)}%`
+      ? `${topConcentrated.symbol}: ${(topConcentrated.shareOfTreasuryPct ?? 0) < 0.1 ? (topConcentrated.shareOfTreasuryPct ?? 0).toFixed(3) : (topConcentrated.shareOfTreasuryPct ?? 0).toFixed(1)}%`
       : "0%",
     evidenceIds: Array.from(new Set(concEvidenceIds)),
     details: {
@@ -212,9 +217,15 @@ export function evaluateTreasuryPolicies(params: {
       liqSummary = "No non-stablecoin positions >= $100 face DEX pool exit risk.";
     }
   } else if (worstLiquidityRatio >= thresholds.maxPoolImpactPct * 2.5) {
-    liqStatus = "CRITICAL";
-    liqSummary = `${worstLiquidityHolding?.symbol} position is ${worstLiquidityRatio.toFixed(1)}% of its deepest Solana DEX pool ($${(worstLiquidityHolding?.topPoolLiquidityUsd ?? 0).toLocaleString("en-US", { maximumFractionDigits: 2 })}).`;
-    liqAction = `Never market-sell in one clip. Cap each swap tranche to <= $${Math.round(worstLiquidityHolding?.safeChunkTradeUsd ?? 0).toLocaleString("en-US")} (10% of pool reserve).`;
+    // Exposure-weight severity: an illiquid dust position (<1% of treasury
+    // and <$100k) is a WARN, not a treasury-level CRITICAL.
+    const worstShare = worstLiquidityHolding?.shareOfTreasuryPct ?? 0;
+    const worstValue = worstLiquidityHolding?.valueUsd ?? 0;
+    const material = worstShare >= 1 || worstValue >= 100_000;
+    liqStatus = material ? "CRITICAL" : "WARN";
+    liqSummary = `${worstLiquidityHolding?.symbol} position ($${worstValue.toLocaleString("en-US", { maximumFractionDigits: 2 })}, ${worstShare < 0.1 ? worstShare.toFixed(3) : worstShare.toFixed(1)}% of treasury) is ${worstLiquidityRatio.toLocaleString("en-US", { maximumFractionDigits: 1 })}% of its deepest Solana DEX pool ($${(worstLiquidityHolding?.topPoolLiquidityUsd ?? 0).toLocaleString("en-US", { maximumFractionDigits: 2 })}).${material ? "" : " Exposure is immaterial to overall treasury health, but the position cannot be exited at quoted value."}`;
+    const cap = worstLiquidityHolding?.safeChunkTradeUsd ?? 0;
+    liqAction = `Never market-sell in one clip. Cap each swap tranche to <= ${cap < 1 ? "<$1" : `$${Math.round(cap).toLocaleString("en-US")}`} (10% of pool reserve).`;
   } else if (worstLiquidityRatio > thresholds.maxPoolImpactPct) {
     liqStatus = "WARN";
     liqSummary = `${worstLiquidityHolding?.symbol} holding equals ${worstLiquidityRatio.toFixed(1)}% of top DEX pool reserve (limit ${thresholds.maxPoolImpactPct}%).`;

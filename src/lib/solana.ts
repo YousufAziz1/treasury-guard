@@ -43,6 +43,7 @@ export async function buildUnsignedSquadsAndTxPayload(params: {
 }): Promise<{
   serializedInstructionBase64: string | null;
   unsignedTxBase64: string | null;
+  payloadNote: string;
   jupiterSwapApiEndpoint: string;
 }> {
   const fetchFn = params.fetchFn ?? fetch;
@@ -51,8 +52,10 @@ export async function buildUnsignedSquadsAndTxPayload(params: {
 
   if (!web3) {
     return {
-      serializedInstructionBase64: memoBytes.toString("base64"),
+      serializedInstructionBase64: null,
       unsignedTxBase64: null,
+      payloadNote:
+        "Solana transaction builder unavailable in this runtime; no payload was fabricated. Use the Blink URL or Jupiter swap-instructions endpoint.",
       jupiterSwapApiEndpoint: JUPITER_LITE_SWAP_INSTRUCTIONS_URL,
     };
   }
@@ -73,7 +76,9 @@ export async function buildUnsignedSquadsAndTxPayload(params: {
   let swapInstructions: InstanceType<typeof TransactionInstruction>[] = [];
 
   // Attempt to retrieve real Jupiter swap instructions for the vault/signer
-  try {
+  // (one retry: the lite API occasionally stalls past a single timeout)
+  for (let attempt = 0; attempt < 2 && swapInstructions.length === 0; attempt++) {
+   try {
     const swapRes = await fetchFn(JUPITER_LITE_SWAP_INSTRUCTIONS_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -82,7 +87,7 @@ export async function buildUnsignedSquadsAndTxPayload(params: {
         userPublicKey: feePayerPubkey.toBase58(),
         wrapAndUnwrapSol: true,
       }),
-      signal: AbortSignal.timeout(5_000),
+      signal: AbortSignal.timeout(10_000),
     });
 
     if (swapRes.ok) {
@@ -97,6 +102,11 @@ export async function buildUnsignedSquadsAndTxPayload(params: {
           accounts: Array<{ pubkey: string; isSigner: boolean; isWritable: boolean }>;
           data: string;
         };
+        cleanupInstruction?: {
+          programId: string;
+          accounts: Array<{ pubkey: string; isSigner: boolean; isWritable: boolean }>;
+          data: string;
+        } | null;
       };
 
       const decodeIx = (raw: {
@@ -121,12 +131,16 @@ export async function buildUnsignedSquadsAndTxPayload(params: {
       if (json.swapInstruction) {
         collected.push(decodeIx(json.swapInstruction));
       }
+      if (json.cleanupInstruction) {
+        collected.push(decodeIx(json.cleanupInstruction));
+      }
       if (collected.length > 0) {
         swapInstructions = collected;
       }
     }
-  } catch {
-    // Graceful fallback below: memo instruction carries verified rebalance intent
+   } catch {
+    // Retry once; graceful fallback below if Jupiter stays unreachable
+   }
   }
 
   const innerInstructions =
@@ -196,9 +210,10 @@ export async function buildUnsignedSquadsAndTxPayload(params: {
           .toString("base64");
       }
     } else {
-      serializedInstructionBase64 = Buffer.from(
-        innerInstructions[0].data
-      ).toString("base64");
+      serializedInstructionBase64 =
+        swapInstructions.length > 0
+          ? Buffer.from(swapInstructions[swapInstructions.length - 1].data).toString("base64")
+          : null;
       try {
         const tx = new Transaction({
           feePayer: feePayerPubkey,
@@ -218,14 +233,42 @@ export async function buildUnsignedSquadsAndTxPayload(params: {
       }
     }
   } catch {
-    serializedInstructionBase64 = Buffer.from(
-      innerInstructions[0].data
-    ).toString("base64");
+    // Blockhash/RPC failure: still return a real unsigned transaction built
+    // on a placeholder blockhash, clearly labeled for refresh before signing.
+    try {
+      const tx = new Transaction({
+        feePayer: feePayerPubkey,
+        recentBlockhash: "11111111111111111111111111111111",
+      }).add(...innerInstructions);
+      unsignedTxBase64 = tx
+        .serialize({ requireAllSignatures: false, verifySignatures: false })
+        .toString("base64");
+    } catch {
+      unsignedTxBase64 = null;
+    }
+    serializedInstructionBase64 =
+      swapInstructions.length > 0
+        ? Buffer.from(swapInstructions[swapInstructions.length - 1].data).toString("base64")
+        : null;
+    return {
+      serializedInstructionBase64,
+      unsignedTxBase64,
+      payloadNote: unsignedTxBase64
+        ? "Unsigned draft transaction (placeholder blockhash — refresh blockhash before signing)."
+        : "Could not build an unsigned transaction; no payload was fabricated.",
+      jupiterSwapApiEndpoint: JUPITER_LITE_SWAP_INSTRUCTIONS_URL,
+    };
   }
 
   return {
     serializedInstructionBase64,
     unsignedTxBase64,
+    payloadNote:
+      swapInstructions.length > 0
+        ? params.multisigPda
+          ? "Unsigned Squads v4 vaultTransactionCreate wrapping live Jupiter swap instructions. Sign with a multisig member wallet."
+          : "Unsigned Solana transaction containing live Jupiter swap instructions."
+        : "Jupiter swap instructions were unavailable, so this unsigned transaction carries only the verified rebalance memo; execute the swap via the Blink URL.",
     jupiterSwapApiEndpoint: JUPITER_LITE_SWAP_INSTRUCTIONS_URL,
   };
 }

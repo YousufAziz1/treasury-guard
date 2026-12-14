@@ -38,6 +38,17 @@ function formatUsd(val: number | null | undefined, digits = 2): string {
   })}`;
 }
 
+function formatUsdCompact(val: number | null | undefined): string {
+  if (val === null || val === undefined || !Number.isFinite(val)) return "—";
+  if (Math.abs(val) >= 1_000_000) {
+    return `$${val.toLocaleString("en-US", {
+      notation: "compact",
+      maximumFractionDigits: 2,
+    })}`;
+  }
+  return formatUsd(val);
+}
+
 function formatPrice(val: number | null | undefined): string {
   if (val === null || val === undefined || !Number.isFinite(val)) return "Unpriced";
   if (val >= 1) return `$${val.toLocaleString("en-US", { maximumFractionDigits: 4 })}`;
@@ -159,6 +170,9 @@ export default function HomePage() {
 
   const handleSelectPreset = (addr: string) => {
     setAddressInput(addr);
+    // Monitor ticks belong to the previous treasury; reset before re-auditing
+    setMonitorActive(false);
+    setMonitorTicks([]);
     void runAudit(addr);
   };
 
@@ -303,8 +317,8 @@ export default function HomePage() {
               </label>
               <input
                 type="number"
-                min="100"
-                step="500"
+                min="0"
+                step="100"
                 value={monthlyBurnUsd}
                 onChange={(e) => setMonthlyBurnUsd(e.target.value)}
                 className="w-28 rounded-lg border border-white/10 bg-[#07090F] px-3 py-2 font-mono text-xs text-white focus:border-[#14F195] focus:outline-none"
@@ -336,8 +350,11 @@ export default function HomePage() {
                 <div className="text-[11px] uppercase tracking-wider text-slate-400">
                   Total Treasury Valuation
                 </div>
-                <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-white">
-                  {formatUsd(report.totalValueUsd)}
+                <div
+                  className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-white"
+                  title={formatUsd(report.totalValueUsd)}
+                >
+                  {formatUsdCompact(report.totalValueUsd)}
                 </div>
                 <div className="mt-1 text-[11px] text-slate-500">
                   {report.holdings.length} on-chain assets detected
@@ -348,8 +365,11 @@ export default function HomePage() {
                 <div className="text-[11px] uppercase tracking-wider text-slate-400">
                   Stablecoin Reserves
                 </div>
-                <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-[#14F195]">
-                  {formatUsd(report.totalStablecoinUsd)}
+                <div
+                  className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-[#14F195]"
+                  title={formatUsd(report.totalStablecoinUsd)}
+                >
+                  {formatUsdCompact(report.totalStablecoinUsd)}
                 </div>
                 <div className="mt-1 text-[11px] text-slate-500">
                   Runway:{" "}
@@ -409,7 +429,7 @@ export default function HomePage() {
                   {report.evidenceLedger.length}
                 </div>
                 <div className="mt-1 text-[11px] text-slate-500">
-                  Immutable citations logged
+                  Source-traceable citations logged
                 </div>
               </div>
             </section>
@@ -438,8 +458,10 @@ export default function HomePage() {
                     Treasury Holdings &amp; CoinGecko Onchain Depth
                   </h2>
                   <p className="text-xs text-slate-400">
-                    Top holdings enriched with CoinGecko full-precision pricing, DEX
-                    pool reserve liquidity, GT score, and Megafilter MCap/FDV ratio.
+                    Showing top {Math.min(30, report.holdings.length)} of{" "}
+                    {report.holdings.length} holdings by USD value, enriched with
+                    CoinGecko pricing, DEX pool depth, GT score, and Megafilter
+                    MCap/FDV. Unpriced dust is excluded from valuation.
                   </p>
                 </div>
                 <a
@@ -666,7 +688,7 @@ export default function HomePage() {
                     <Landmark className="h-4 w-4 text-[#8DC63F]" />
                     <div>
                       <h2 className="text-sm font-semibold text-white">
-                        Tokenized T-Bills &amp; RWA Diversification Benchmarks
+                        RWA Diversification Benchmarks (CoinGecko)
                       </h2>
                       <p className="text-[11px] text-slate-400">
                         Live CoinGecko RWA market benchmarks for idle DAO reserves

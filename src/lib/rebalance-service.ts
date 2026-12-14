@@ -175,6 +175,7 @@ export async function draftSafeRebalance(
     : {
         serializedInstructionBase64: null,
         unsignedTxBase64: null,
+        payloadNote: "Blocked by guardrails; no transaction payload generated.",
         jupiterSwapApiEndpoint: "https://lite-api.jup.ag/swap/v1/swap-instructions",
       };
 
@@ -219,6 +220,7 @@ export async function draftSafeRebalance(
       jupiterSwapApiEndpoint: built.jupiterSwapApiEndpoint,
       serializedInstructionBase64: built.serializedInstructionBase64,
       unsignedTxBase64: built.unsignedTxBase64,
+      payloadNote: built.payloadNote,
     },
     blinkActionUrl,
     dialectBlinkUrl,

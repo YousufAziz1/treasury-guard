@@ -1,4 +1,8 @@
-export type EvidenceSource = "CoinGecko API" | "Solana Mainnet RPC" | "Jupiter API";
+export type EvidenceSource =
+  | "CoinGecko API"
+  | "Solana Mainnet RPC"
+  | "Jupiter API"
+  | "Policy Engine";
 
 export interface EvidenceEntry {
   id: string;
@@ -148,6 +152,7 @@ export interface RebalanceDraftResult {
     jupiterSwapApiEndpoint: string;
     serializedInstructionBase64: string | null;
     unsignedTxBase64: string | null;
+    payloadNote?: string;
   };
   blinkActionUrl: string;
   dialectBlinkUrl: string;

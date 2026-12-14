@@ -41,6 +41,13 @@ export function RebalancePanel({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [signStatus, setSignStatus] = useState<string | null>(null);
 
+  // A draft belongs to one treasury: clear it when the audited address changes
+  useEffect(() => {
+    setDraft(null);
+    setError(null);
+    setSignStatus(null);
+  }, [treasuryAddress]);
+
   useEffect(() => {
     if (preselectedInputMint) {
       setInputMint(preselectedInputMint);
@@ -222,8 +229,8 @@ export function RebalancePanel({
             />
             <input
               type="number"
-              step="5"
-              min="1"
+              step="1"
+              min="0"
               value={slippageBps}
               onChange={(e) => setSlippageBps(e.target.value)}
               title="Jupiter slippage bps"
@@ -374,7 +381,9 @@ export function RebalancePanel({
               <div className="rounded-lg border border-white/10 bg-[#07090F] p-3.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-white">
-                    Unsigned Squads v4 / Solana Tx (Base64)
+                    {draft.squadsProposalPayload.unsignedTxBase64
+                      ? "Unsigned Squads v4 / Solana Tx (Base64)"
+                      : "Serialized Instruction Data (Base64)"}
                   </span>
                   <div className="flex items-center gap-2">
                     {draft.squadsProposalPayload.unsignedTxBase64 && (
@@ -409,6 +418,11 @@ export function RebalancePanel({
                     draft.squadsProposalPayload.serializedInstructionBase64 ||
                     "N/A"}
                 </p>
+                {draft.squadsProposalPayload.payloadNote && (
+                  <p className="mt-1.5 text-[11px] text-slate-400">
+                    {draft.squadsProposalPayload.payloadNote}
+                  </p>
+                )}
                 {signStatus && (
                   <p className="mt-1.5 text-[11px] text-[#14F195]">{signStatus}</p>
                 )}

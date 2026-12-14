@@ -289,8 +289,15 @@ export async function inspectSquadsOrWallet(
       owner = val.owner;
       rawDataBase64 = Array.isArray(val.data) ? val.data[0] : val.data;
     }
-  } catch {
-    // Gracefully continue with standard wallet assumption if accountInfo lookup fails
+  } catch (err) {
+    // Never silently audit the wrong address: if we cannot determine whether
+    // this is a Squads multisig (whose funds sit in the Vault PDA), fail
+    // visibly instead of reporting the multisig account's own balances.
+    throw new Error(
+      `Could not inspect account ${cleanAddr} on Solana RPC: ${
+        err instanceof Error ? err.message : "unknown error"
+      }`
+    );
   }
 
   const isSquadsOwned = owner === SQUADS_PROGRAM_ID_STR;
@@ -399,10 +406,7 @@ export async function fetchWalletHoldings(
       cleanAddr,
       { programId: TOKEN_2022_PROGRAM_ID_STR },
       { encoding: "jsonParsed", commitment: "confirmed" },
-    ]).catch(() => ({
-      result: { value: [] as ParsedTokenAccountItem[] },
-      rpcUrl: getSolanaRpcUrl(),
-    })),
+    ]),
   ]);
 
   const rpcEndpoint = balRes.rpcUrl;
