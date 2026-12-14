@@ -41,11 +41,20 @@ export function RebalancePanel({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [signStatus, setSignStatus] = useState<string | null>(null);
 
-  // A draft belongs to one treasury: clear it when the audited address changes
+  // A draft belongs to one treasury: clear it when the audited address changes,
+  // and default the amount to something the treasury actually holds.
   useEffect(() => {
     setDraft(null);
     setError(null);
     setSignStatus(null);
+    const first = holdings.find((h) => !h.isStablecoin && h.amount > 0);
+    if (first) {
+      setInputMint(first.mint);
+      if (!preselectedAmountUi) {
+        setAmountUi(String(first.amount >= 1 ? 1 : Number((first.amount / 2).toFixed(6))));
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [treasuryAddress]);
 
   useEffect(() => {
